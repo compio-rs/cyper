@@ -274,3 +274,36 @@ async fn client_drop_does_not_panic_server() {
 
     ws2.close(None).await.ok();
 }
+
+#[compio::test]
+async fn split_stream_and_sink() {
+    use futures_util::{SinkExt, StreamExt};
+
+    async fn handler(ws: WebSocketUpgrade) -> Response {
+        ws.on_upgrade(|socket| async move {
+            let (mut tx, mut rx) = socket.split();
+            let writer = compio::runtime::spawn(async move {
+                tx.send(Message::text("from-server")).await.unwrap();
+                tx.close().await.unwrap();
+            });
+            assert_eq!(
+                rx.next().await.unwrap().unwrap(),
+                Message::text("from-client")
+            );
+            writer.await.unwrap();
+        })
+    }
+
+    let app = Router::new().route("/ws", any(handler));
+    let (addr, _shutdown) = spawn_server(app).await;
+    let mut ws = connect(addr).await;
+
+    ws.send(TsMessage::Text("from-client".into()))
+        .await
+        .unwrap();
+    assert_eq!(
+        ws.read().await.unwrap(),
+        TsMessage::Text("from-server".into())
+    );
+    assert!(matches!(ws.read().await.unwrap(), TsMessage::Close(_)));
+}
