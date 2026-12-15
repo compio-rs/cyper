@@ -30,7 +30,7 @@ use compio::{
     runtime::fd::PollFd,
 };
 use compio_log::*;
-use cyper_core::{CompioExecutor, HyperStream};
+use cyper_core::{CompioExecutor, CompioTimer, HyperStream};
 use futures_util::{AsyncRead, AsyncWrite, FutureExt, pin_mut};
 use hyper::body::Incoming;
 use hyper_util::{server::conn::auto::Builder, service::TowerToHyperService};
@@ -441,8 +441,11 @@ async fn handle_connection<L, M, S>(
     let close_rx = close_rx.clone();
 
     compio::runtime::spawn(async move {
-        #[allow(unused_mut)]
         let mut builder = Builder::new(CompioExecutor);
+
+        // Enable Hyper's default HTTP/1 request header timeout.
+        builder.http1().timer(CompioTimer);
+
         // CONNECT protocol needed for HTTP/2 websockets
         #[cfg(feature = "http2")]
         builder.http2().enable_connect_protocol();
