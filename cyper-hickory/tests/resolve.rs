@@ -216,6 +216,7 @@ async fn resolve_udp() {
 }
 
 #[cfg(feature = "__tls")]
+#[allow(deprecated)] // FIXME: `builder()` is deprecated in `rustls`.
 fn rcgen() -> (ServerConfig, ClientConfig) {
     use compio::rustls::pki_types::pem::PemObject;
 

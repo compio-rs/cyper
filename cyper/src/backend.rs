@@ -157,6 +157,7 @@ impl TlsBackend {
                     }
 
                     let mut config = if self.accept_invalid_certs {
+                        #[allow(deprecated)] // FIXME: `builder()` is deprecated in `rustls`.
                         ClientConfig::builder()
                             .dangerous()
                             .with_custom_certificate_verifier(Arc::new(NoVerifier))
