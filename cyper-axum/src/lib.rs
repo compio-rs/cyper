@@ -19,7 +19,6 @@ use std::{
     marker::PhantomData,
     net::SocketAddr,
     pin::Pin,
-    rc::Rc,
     task::{Context, Poll},
     time::Duration,
 };
@@ -272,6 +271,7 @@ where
 impl<L, M, S> IntoFuture for Serve<L, M, S>
 where
     L: Listener,
+    L::Addr: Debug,
     M: for<'a> Service<IncomingStream<'a, L>, Error = Infallible, Response = S> + 'static,
     S: Service<Request, Response = Response, Error = Infallible> + Clone + 'static,
 {
@@ -286,49 +286,18 @@ where
                 _marker: _,
             } = self;
 
+            let (_close_tx, close_rx) = watch::channel(());
+
             loop {
                 let (io, remote_addr) = listener.accept().await;
-
-                let io = L::into_hyper_stream(io);
-
-                poll_fn(|cx| make_service.poll_ready(cx))
-                    .await
-                    .unwrap_or_else(|err| match err {});
-
-                let tower_service = make_service
-                    .call(IncomingStream {
-                        io: &io,
-                        remote_addr,
-                    })
-                    .await
-                    .unwrap_or_else(|err| match err {})
-                    .map_request(|req: Request<Incoming>| req.map(Body::new));
-
-                let hyper_service = TowerToHyperService::new(tower_service);
-
-                compio::runtime::spawn(async move {
-                    #[allow(unused_mut)]
-                    let mut builder = Builder::new(CompioExecutor);
-                    // CONNECT protocol needed for HTTP/2 websockets
-                    #[cfg(feature = "http2")]
-                    builder.http2().enable_connect_protocol();
-                    match builder
-                        .serve_connection_with_upgrades(io, ServiceSendWrapper::new(hyper_service))
-                        .await
-                    {
-                        Ok(()) => {}
-                        Err(_err) => {
-                            // This error only appears when the client doesn't
-                            // send a request and
-                            // terminate the connection.
-                            //
-                            // If client sends one request then terminate
-                            // connection whenever, it doesn't
-                            // appear.
-                        }
-                    }
-                })
-                .detach();
+                handle_connection(
+                    &mut make_service,
+                    std::future::pending(),
+                    &close_rx,
+                    io,
+                    remote_addr,
+                )
+                .await;
             }
         })))
     }
@@ -393,7 +362,6 @@ where
         } = self;
 
         let (signal_tx, signal_rx) = watch::channel(());
-        let signal_tx = Rc::new(signal_tx);
         compio::runtime::spawn(async move {
             signal.await;
             trace!("received graceful shutdown signal. Telling tasks to shutdown");
@@ -415,56 +383,15 @@ where
                     }
                 };
 
-                let io = L::into_hyper_stream(io);
-
-                trace!("connection {remote_addr:?} accepted");
-
-                poll_fn(|cx| make_service.poll_ready(cx))
-                    .await
-                    .unwrap_or_else(|err| match err {});
-
-                let tower_service = make_service
-                    .call(IncomingStream {
-                        io: &io,
-                        remote_addr,
-                    })
-                    .await
-                    .unwrap_or_else(|err| match err {})
-                    .map_request(|req: Request<Incoming>| req.map(Body::new));
-
-                let hyper_service = TowerToHyperService::new(tower_service);
-
-                let signal_tx = Rc::clone(&signal_tx);
-
-                let close_rx = close_rx.clone();
-
-                compio::runtime::spawn(async move {
-                    let builder = Builder::new(CompioExecutor);
-                    let conn = builder
-                        .serve_connection_with_upgrades(io, ServiceSendWrapper::new(hyper_service));
-                    pin_mut!(conn);
-
-                    let signal_closed = signal_tx.closed().fuse();
-                    pin_mut!(signal_closed);
-
-                    loop {
-                        futures_util::select! {
-                            result = conn.as_mut().fuse() => {
-                                if let Err(_err) = result {
-                                    trace!("failed to serve connection: {_err:#}");
-                                }
-                                break;
-                            }
-                            _ = &mut signal_closed => {
-                                trace!("signal received in task, starting graceful shutdown");
-                                conn.as_mut().graceful_shutdown();
-                            }
-                        }
-                    }
-
-                    drop(close_rx);
-                })
-                .detach();
+                let signal_tx = signal_tx.clone();
+                handle_connection(
+                    &mut make_service,
+                    async move { signal_tx.closed().await },
+                    &close_rx,
+                    io,
+                    remote_addr,
+                )
+                .await;
             }
 
             drop(close_rx);
@@ -479,6 +406,72 @@ where
             Ok(())
         })))
     }
+}
+
+async fn handle_connection<L, M, S>(
+    make_service: &mut M,
+    shutdown: impl Future<Output = ()> + 'static,
+    close_rx: &watch::Receiver<()>,
+    io: L::Io,
+    remote_addr: L::Addr,
+) where
+    L: Listener,
+    L::Addr: Debug,
+    M: for<'a> Service<IncomingStream<'a, L>, Error = Infallible, Response = S> + 'static,
+    S: Service<Request, Response = Response, Error = Infallible> + Clone + 'static,
+{
+    let io = L::into_hyper_stream(io);
+
+    trace!("connection {remote_addr:?} accepted");
+
+    poll_fn(|cx| make_service.poll_ready(cx))
+        .await
+        .unwrap_or_else(|err| match err {});
+
+    let tower_service = make_service
+        .call(IncomingStream {
+            io: &io,
+            remote_addr,
+        })
+        .await
+        .unwrap_or_else(|err| match err {})
+        .map_request(|req: Request<Incoming>| req.map(Body::new));
+
+    let hyper_service = TowerToHyperService::new(tower_service);
+    let close_rx = close_rx.clone();
+
+    compio::runtime::spawn(async move {
+        #[allow(unused_mut)]
+        let mut builder = Builder::new(CompioExecutor);
+        // CONNECT protocol needed for HTTP/2 websockets
+        #[cfg(feature = "http2")]
+        builder.http2().enable_connect_protocol();
+
+        let conn =
+            builder.serve_connection_with_upgrades(io, ServiceSendWrapper::new(hyper_service));
+        pin_mut!(conn);
+
+        let signal_closed = shutdown.fuse();
+        pin_mut!(signal_closed);
+
+        loop {
+            futures_util::select! {
+                result = conn.as_mut().fuse() => {
+                    if let Err(_err) = result {
+                        trace!("failed to serve connection: {_err:#}");
+                    }
+                    break;
+                }
+                _ = &mut signal_closed => {
+                    trace!("signal received in task, starting graceful shutdown");
+                    conn.as_mut().graceful_shutdown();
+                }
+            }
+        }
+
+        drop(close_rx);
+    })
+    .detach();
 }
 
 #[doc(hidden)]
