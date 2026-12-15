@@ -27,7 +27,7 @@ use std::{
 use axum::{Router, handler::HandlerService, routing::MethodRouter};
 use axum_core::{body::Body, extract::Request, response::Response};
 use compio::{
-    net::{TcpListener, UnixListener},
+    net::{SocketWithState, TcpListener, UnixListener},
     runtime::fd::PollFd,
 };
 use compio_log::*;
@@ -36,8 +36,8 @@ use futures_util::{AsyncRead, AsyncWrite, FutureExt, pin_mut};
 use hyper::body::Incoming;
 use hyper_util::{server::conn::auto::Builder, service::TowerToHyperService};
 use send_wrapper::SendWrapper;
-use socket2::Socket;
-// hyper crate also uses tokio channels. Use them here for consistency with axum.
+// hyper crate also uses tokio channels. Use them here for consistency with
+// axum.
 use tokio::sync::watch;
 use tower::ServiceExt as _;
 use tower_service::Service;
@@ -67,7 +67,7 @@ pub trait Listener: 'static {
 
 impl Listener for TcpListener {
     type Addr = SocketAddr;
-    type Io = PollFd<Socket>;
+    type Io = PollFd<SocketWithState>;
 
     async fn accept(&mut self) -> (Self::Io, Self::Addr) {
         loop {
@@ -89,7 +89,7 @@ impl Listener for TcpListener {
 
 impl Listener for UnixListener {
     type Addr = socket2::SockAddr;
-    type Io = PollFd<Socket>;
+    type Io = PollFd<SocketWithState>;
 
     async fn accept(&mut self) -> (Self::Io, Self::Addr) {
         loop {

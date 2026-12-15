@@ -8,7 +8,7 @@ use std::{
 };
 
 use compio::{
-    net::{TcpStream, ToSocketAddrsAsync},
+    net::{SocketWithState, TcpStream, ToSocketAddrsAsync},
     runtime::fd::PollFd,
     tls::TlsConnector,
 };
@@ -20,7 +20,6 @@ use futures_util::{
 };
 use hyper::Uri;
 use hyper_util::client::legacy::connect::{Connected, Connection};
-use socket2::Socket;
 
 use crate::{Error, Result, resolve::SharedResolver};
 
@@ -31,7 +30,7 @@ const CONNECTION_ATTEMPT_DELAY: Duration = Duration::from_millis(300);
 
 /// A HTTP stream wrapper, based on compio, and exposes [`hyper::rt`]
 /// interfaces.
-pub struct HttpStream<S = PollFd<Socket>> {
+pub struct HttpStream<S = PollFd<SocketWithState>> {
     inner: HyperStream<S>,
     is_proxy: bool,
     is_h2: bool,

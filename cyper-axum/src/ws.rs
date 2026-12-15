@@ -49,7 +49,7 @@ use async_tungstenite::{
     tungstenite::{self as ts, protocol::WebSocketConfig},
 };
 use axum_core::{body::Body, extract::FromRequestParts, response::Response};
-use compio::runtime::fd::PollFd;
+use compio::{net::SocketWithState, runtime::fd::PollFd};
 use cyper_core::HyperStream;
 use futures_util::StreamExt;
 use hyper::{
@@ -58,7 +58,6 @@ use hyper::{
     http::request::Parts,
 };
 use sha1::{Digest, Sha1};
-use socket2::Socket;
 // Re-export tungstenite types for convenience.
 pub use ts::protocol::frame::coding::CloseCode;
 pub use ts::{Bytes, Message, Utf8Bytes, protocol::CloseFrame};
@@ -303,7 +302,7 @@ impl<F> WebSocketUpgrade<F> {
             };
 
             let upgraded = match hyper_util::server::conn::auto::upgrade::downcast::<
-                HyperStream<PollFd<Socket>>,
+                HyperStream<PollFd<SocketWithState>>,
             >(upgraded)
             {
                 Ok(parts) => UpgradedIo::Direct(RewindIo::new(parts.io, parts.read_buf)),
@@ -464,7 +463,7 @@ fn sign(key: &[u8]) -> HeaderValue {
     HeaderValue::from_maybe_shared(b64).expect("base64 is a valid value")
 }
 
-type DirectIo = RewindIo<HyperStream<PollFd<Socket>>>;
+type DirectIo = RewindIo<HyperStream<PollFd<SocketWithState>>>;
 
 #[allow(clippy::large_enum_variant)]
 enum UpgradedIo {

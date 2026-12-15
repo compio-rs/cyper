@@ -8,6 +8,7 @@ use std::{
 };
 
 use compio::{
+    net::SocketWithState,
     runtime::fd::PollFd,
     rustls::ClientConfig,
     tls::{TlsConnector, TlsStream},
@@ -27,7 +28,6 @@ use hyper_util::client::legacy::{
     connect::{Connected, Connection},
 };
 use send_wrapper::SendWrapper;
-use socket2::Socket;
 use tower_service::Service;
 
 use crate::CompioRuntimeProvider;
@@ -196,11 +196,11 @@ impl Service<Uri> for Connector {
 }
 
 struct HttpStream {
-    inner: HyperStream<PollFd<Socket>>,
+    inner: HyperStream<PollFd<SocketWithState>>,
 }
 
 impl HttpStream {
-    pub fn new(stream: TlsStream<PollFd<Socket>>) -> Self {
+    pub fn new(stream: TlsStream<PollFd<SocketWithState>>) -> Self {
         Self {
             inner: HyperStream::new_tls(stream),
         }

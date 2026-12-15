@@ -1,10 +1,12 @@
 use std::net::{Ipv4Addr, SocketAddr};
 
 use axum::{Router, response::Response, routing::any};
-use compio::{net::TcpListener, ws::tungstenite::Message as TsMessage};
+use compio::{
+    net::{SocketWithState, TcpListener},
+    ws::tungstenite::Message as TsMessage,
+};
 use cyper_axum::ws::{Message, WebSocket, WebSocketUpgrade};
 use futures_channel::oneshot;
-use socket2::Socket;
 
 // ===== Helpers =====
 
@@ -32,7 +34,7 @@ async fn spawn_server(app: Router) -> (SocketAddr, oneshot::Sender<()>) {
 }
 
 /// Connect a compio-ws client to the given address at `/ws`.
-async fn connect(addr: SocketAddr) -> compio::ws::WebSocketStream<Socket> {
+async fn connect(addr: SocketAddr) -> compio::ws::WebSocketStream<SocketWithState> {
     let stream = compio::net::TcpStream::connect(addr).await.unwrap();
     let (ws, _resp) = compio::ws::client_async(format!("ws://{addr}/ws"), stream)
         .await
