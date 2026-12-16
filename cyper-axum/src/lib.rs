@@ -75,7 +75,10 @@ impl Listener for TcpListener {
                     .and_then(|io| io.set_nonblocking(true).map(|_| io))
                     .map(|poll_fd| (poll_fd, addr))
             }) {
-                Ok(tup) => return tup,
+                Ok(tup) => {
+                    let _ = tup.0.set_tcp_nodelay(true);
+                    return tup;
+                }
                 Err(e) => handle_accept_error(e).await,
             }
         }
@@ -108,6 +111,83 @@ impl Listener for UnixListener {
     }
 }
 
+/// Extensions to [`Listener`].
+pub trait ListenerExt: Listener + Sized {
+    /// Run a mutable closure on every accepted `Io`.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use axum::{Router, routing::get};
+    /// use cyper_axum::ListenerExt;
+    ///
+    /// # async {
+    /// let router = Router::new().route("/", get(|| async { "Hello, World!" }));
+    ///
+    /// let listener = compio::net::TcpListener::bind("0.0.0.0:3000")
+    ///     .await
+    ///     .unwrap()
+    ///     .tap_io(|io| {
+    ///         let _ = io.set_tcp_nodelay(false);
+    ///     });
+    /// cyper_axum::serve(listener, router).await.unwrap();
+    /// # };
+    /// ```
+    fn tap_io<F>(self, tap_fn: F) -> TapIo<Self, F>
+    where
+        F: FnMut(&mut Self::Io) + 'static,
+    {
+        TapIo {
+            listener: self,
+            tap_fn,
+        }
+    }
+}
+
+impl<L: Listener> ListenerExt for L {}
+
+/// Return type of [`ListenerExt::tap_io`].
+///
+/// See that method for details.
+pub struct TapIo<L, F> {
+    listener: L,
+    tap_fn: F,
+}
+
+impl<L, F> Debug for TapIo<L, F>
+where
+    L: Listener + Debug,
+{
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TapIo")
+            .field("listener", &self.listener)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<L, F> Listener for TapIo<L, F>
+where
+    L: Listener,
+    F: FnMut(&mut L::Io) + 'static,
+{
+    type Addr = L::Addr;
+    type Io = L::Io;
+
+    async fn accept(&mut self) -> (Self::Io, Self::Addr) {
+        let (mut io, addr) = self.listener.accept().await;
+        (self.tap_fn)(&mut io);
+        (io, addr)
+    }
+
+    fn local_addr(&self) -> io::Result<Self::Addr> {
+        self.listener.local_addr()
+    }
+
+    fn into_hyper_stream(io: Self::Io) -> HyperStream<Self::Io> {
+        L::into_hyper_stream(io)
+    }
+}
+
 async fn handle_accept_error(e: io::Error) {
     if is_connection_error(&e) {
         return;
@@ -131,6 +211,9 @@ fn is_connection_error(e: &io::Error) -> bool {
 ///
 /// This method of running a service is intentionally simple and doesn't support
 /// any configuration. Use hyper or hyper-util if you need configuration.
+///
+/// `TCP_NODELAY` is set on connections accepted from a [`TcpListener`]. Use
+/// [`ListenerExt::tap_io`] to change that.
 ///
 /// It supports both HTTP/1 as well as HTTP/2.
 ///
@@ -622,5 +705,28 @@ mod tests {
         let mut received = Vec::new();
         client.read_to_end(&mut received).unwrap();
         assert_eq!(received, b"hello world");
+    }
+
+    #[compio::test]
+    async fn tcp_listener_sets_nodelay() {
+        let mut listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0u16))
+            .await
+            .unwrap();
+        let addr = Listener::local_addr(&listener).unwrap();
+        let _client = std::net::TcpStream::connect(addr).unwrap();
+        let (io, _) = Listener::accept(&mut listener).await;
+        assert!(io.tcp_nodelay().unwrap());
+    }
+
+    #[compio::test]
+    async fn tap_io_can_unset_nodelay() {
+        let mut listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0u16))
+            .await
+            .unwrap()
+            .tap_io(|io| io.set_tcp_nodelay(false).unwrap());
+        let addr = listener.local_addr().unwrap();
+        let _client = std::net::TcpStream::connect(addr).unwrap();
+        let (io, _) = listener.accept().await;
+        assert!(!io.tcp_nodelay().unwrap());
     }
 }
