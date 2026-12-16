@@ -51,7 +51,7 @@ use async_tungstenite::{
 use axum_core::{body::Body, extract::FromRequestParts, response::Response};
 use compio::{net::SocketWithState, runtime::fd::PollFd};
 use cyper_core::HyperStream;
-use futures_util::StreamExt;
+use futures_util::{Sink, Stream, StreamExt, stream::FusedStream};
 use hyper::{
     Method, StatusCode, Version,
     header::{self, HeaderMap, HeaderName, HeaderValue},
@@ -68,7 +68,9 @@ use self::{compat::FuturesIo, rejection::*};
 
 /// A WebSocket stream.
 ///
-/// Use [`recv`](Self::recv) and [`send`](Self::send) to communicate.
+/// Use [`recv`](Self::recv) and [`send`](Self::send) to communicate. If you
+/// need to read and write concurrently from a [`WebSocket`], you can use
+/// [`StreamExt::split`].
 pub struct WebSocket {
     inner: WebSocketStream<UpgradedIo>,
     protocol: Option<HeaderValue>,
@@ -85,10 +87,7 @@ impl WebSocket {
     ///
     /// Returns `None` if the stream has closed.
     pub async fn recv(&mut self) -> Option<Result<Message, axum_core::Error>> {
-        self.inner
-            .next()
-            .await
-            .map(|res| res.map_err(axum_core::Error::new))
+        self.next().await
     }
 
     /// Send a message.
@@ -107,6 +106,50 @@ impl WebSocket {
     /// Return the selected WebSocket subprotocol, if one has been chosen.
     pub fn protocol(&self) -> Option<&HeaderValue> {
         self.protocol.as_ref()
+    }
+}
+
+impl Stream for WebSocket {
+    type Item = Result<Message, axum_core::Error>;
+
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        self.inner
+            .poll_next_unpin(cx)
+            .map(|opt| opt.map(|res| res.map_err(axum_core::Error::new)))
+    }
+}
+
+impl FusedStream for WebSocket {
+    fn is_terminated(&self) -> bool {
+        self.inner.is_terminated()
+    }
+}
+
+impl Sink<Message> for WebSocket {
+    type Error = axum_core::Error;
+
+    fn poll_ready(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
+        Pin::new(&mut self.inner)
+            .poll_ready(cx)
+            .map_err(axum_core::Error::new)
+    }
+
+    fn start_send(mut self: Pin<&mut Self>, item: Message) -> Result<(), Self::Error> {
+        Pin::new(&mut self.inner)
+            .start_send(item)
+            .map_err(axum_core::Error::new)
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
+        Pin::new(&mut self.inner)
+            .poll_flush(cx)
+            .map_err(axum_core::Error::new)
+    }
+
+    fn poll_close(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
+        Pin::new(&mut self.inner)
+            .poll_close(cx)
+            .map_err(axum_core::Error::new)
     }
 }
 
