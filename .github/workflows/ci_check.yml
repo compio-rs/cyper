@@ -1,15 +1,18 @@
 name: Check
 
 on:
-  push:
-    branches:
-      - master
+  workflow_call:
   pull_request:
     branches:
       - master
+    paths:
+      - '**/Cargo.toml'
+      - '**/*.rs'
+      - 'rust-toolchain.toml'
+      - '.github/workflows/ci_check.yml'
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
+  group: check-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: true
 
 env:
@@ -19,8 +22,9 @@ jobs:
   check:
     runs-on: ${{ matrix.os }}
     strategy:
+      fail-fast: false
       matrix:
-        os: [ ubuntu-latest, windows-latest, macos-latest ]
+        os: ${{ fromJSON(github.event_name == 'schedule' && '["macos-latest"]' || '["ubuntu-latest","windows-latest"]') }}
     steps:
       - uses: actions/checkout@v6
       - name: Setup Rust Toolchain

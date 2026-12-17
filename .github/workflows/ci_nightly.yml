@@ -1,0 +1,65 @@
+name: Nightly CI
+
+on:
+  schedule:
+    - cron: '17 0 * * *' # 08:17 Beijing time
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  RUST_BACKTRACE: 1
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    runs-on: ${{ matrix.setup.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        toolchain: ["nightly", "beta"]
+        setup:
+          - os: "ubuntu-22.04"
+          - os: "ubuntu-22.04"
+            features: "nyquest-all"
+          - os: "ubuntu-22.04"
+            no_default_features: true
+          - os: "windows-latest"
+            target: "x86_64-pc-windows-msvc"
+          - os: "windows-latest"
+            target: "x86_64-pc-windows-msvc"
+            features: "nyquest-all"
+          - os: "windows-latest"
+            target: "x86_64-pc-windows-gnu"
+          - os: "windows-latest"
+            target: "i686-pc-windows-msvc"
+          - os: "windows-latest"
+            target: "x86_64-pc-windows-msvc"
+            no_default_features: true
+          - os: "windows-latest"
+            target: "x86_64-pc-windows-gnu"
+            no_default_features: true
+          - os: "windows-latest"
+            target: "i686-pc-windows-msvc"
+            no_default_features: true
+          - os: "macos-15"
+          - os: "macos-15"
+            features: "nyquest-all"
+          - os: "macos-15"
+            no_default_features: true
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/test
+        with:
+          toolchain: ${{ matrix.toolchain }}
+          target: ${{ matrix.setup.target }}
+          features: ${{ matrix.setup.features }}
+          no-default-features: ${{ matrix.setup.no_default_features }}
+
+  # ci_check.yml only runs the macOS checks when called from this workflow.
+  macos:
+    uses: ./.github/workflows/ci_check.yml
