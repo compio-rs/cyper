@@ -525,7 +525,10 @@ impl ClientBuilder {
             },
         };
         let mut builder = hyper_util::client::legacy::Client::builder(CompioExecutor);
-        builder.set_host(true).timer(CompioTimer);
+        builder
+            .set_host(true)
+            .timer(CompioTimer)
+            .pool_timer(CompioTimer);
         #[cfg(feature = "http2")]
         {
             builder.http2_only(self.http2_only);
