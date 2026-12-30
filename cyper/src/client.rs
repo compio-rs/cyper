@@ -1,5 +1,6 @@
 #[cfg(feature = "stream")]
 use std::task::{Context, Poll};
+use std::time::Duration;
 
 use cyper_core::{CompioExecutor, CompioTimer};
 use http::{HeaderValue, header::Entry};
@@ -471,6 +472,9 @@ pub struct ClientBuilder {
     cookies: Option<RwLock<CookieStore>>,
     hickory_dns: bool,
     http2_only: bool,
+    // None inherits hyper-util's default, while Some(None) disables expiry.
+    pool_idle_timeout: Option<Option<Duration>>,
+    pool_max_idle_per_host: Option<usize>,
 }
 
 impl Default for ClientBuilder {
@@ -495,6 +499,8 @@ impl ClientBuilder {
             cookies: None,
             hickory_dns: cfg!(feature = "hickory-dns"),
             http2_only: false,
+            pool_idle_timeout: None,
+            pool_max_idle_per_host: None,
         }
     }
 
@@ -529,6 +535,12 @@ impl ClientBuilder {
             .set_host(true)
             .timer(CompioTimer)
             .pool_timer(CompioTimer);
+        if let Some(timeout) = self.pool_idle_timeout {
+            builder.pool_idle_timeout(timeout);
+        }
+        if let Some(max) = self.pool_max_idle_per_host {
+            builder.pool_max_idle_per_host(max);
+        }
         #[cfg(feature = "http2")]
         {
             builder.http2_only(self.http2_only);
@@ -570,6 +582,46 @@ impl ClientBuilder {
     /// Enable HTTP/2 prior knowledge for clear text connections.
     pub fn http2_prior_knowledge(mut self) -> Self {
         self.http2_only = true;
+        self
+    }
+
+    /// Sets the idle timeout for pooled HTTP/1.1 and HTTP/2 connections.
+    ///
+    /// By default, hyper-util's timeout applies. The pool checks periodically,
+    /// so connections may close later than the specified timeout.
+    ///
+    /// Pass `None` to disable idle expiration while allowing connection reuse.
+    /// A zero duration skips periodic checks but can still expire connections
+    /// on checkout.
+    ///
+    /// ```
+    /// use std::time::Duration;
+    ///
+    /// let client = cyper::Client::builder()
+    ///     .pool_idle_timeout(Duration::from_secs(30))
+    ///     .build()?;
+    /// # Ok::<(), cyper::Error>(())
+    /// ```
+    pub fn pool_idle_timeout<D>(mut self, timeout: D) -> Self
+    where
+        D: Into<Option<Duration>>,
+    {
+        self.pool_idle_timeout = Some(timeout.into());
+        self
+    }
+
+    /// Sets the maximum number of idle HTTP/1.1 and HTTP/2 connections to
+    /// keep per scheme and authority (host and port).
+    ///
+    /// The default is unlimited. A limit of zero disables pooling.
+    /// This does not limit in-flight requests or concurrent HTTP/2 streams.
+    ///
+    /// ```
+    /// let client = cyper::Client::builder().pool_max_idle_per_host(8).build()?;
+    /// # Ok::<(), cyper::Error>(())
+    /// ```
+    pub fn pool_max_idle_per_host(mut self, max: usize) -> Self {
+        self.pool_max_idle_per_host = Some(max);
         self
     }
 
