@@ -597,10 +597,13 @@ impl ClientBuilder {
     /// ```
     /// use std::time::Duration;
     ///
+    /// # #[compio::main]
+    /// # async fn main() -> cyper::Result<()> {
     /// let client = cyper::Client::builder()
     ///     .pool_idle_timeout(Duration::from_secs(30))
     ///     .build()?;
-    /// # Ok::<(), cyper::Error>(())
+    /// # Ok(())
+    /// # }
     /// ```
     pub fn pool_idle_timeout<D>(mut self, timeout: D) -> Self
     where
@@ -617,8 +620,11 @@ impl ClientBuilder {
     /// This does not limit in-flight requests or concurrent HTTP/2 streams.
     ///
     /// ```
+    /// # #[compio::main]
+    /// # async fn main() -> cyper::Result<()> {
     /// let client = cyper::Client::builder().pool_max_idle_per_host(8).build()?;
-    /// # Ok::<(), cyper::Error>(())
+    /// # Ok(())
+    /// # }
     /// ```
     pub fn pool_max_idle_per_host(mut self, max: usize) -> Self {
         self.pool_max_idle_per_host = Some(max);
