@@ -58,6 +58,7 @@ required-features = ["ws"]
 [[bench]]
 name = "comparison"
 harness = false
+required-features = ["ws"]
 
 [[bench]]
 name = "ws_latency"
