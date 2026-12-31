@@ -73,7 +73,8 @@ impl<S: IntoUrl> IntoProxy for S {
     fn into_proxy(self) -> crate::Result<Url> {
         match self.as_str().into_url() {
             Ok(mut url) => {
-                // If the scheme is a SOCKS protocol and no port is specified, set the default
+                // If the scheme is a SOCKS protocol and no port is specified,
+                // set the default
                 if url.port().is_none()
                     && matches!(url.scheme(), "socks4" | "socks4a" | "socks5" | "socks5h")
                 {
@@ -213,7 +214,7 @@ impl Proxy {
                     matcher::Matcher::builder()
                         .all(String::from(url))
                         .no(no_proxy.as_ref().map(|n| n.inner.as_ref()).unwrap_or(""))
-                        .build(),
+                        .build_lossy(),
                 )
             }
             Intercept::Http(url) => {
@@ -224,7 +225,7 @@ impl Proxy {
                     matcher::Matcher::builder()
                         .http(String::from(url))
                         .no(no_proxy.as_ref().map(|n| n.inner.as_ref()).unwrap_or(""))
-                        .build(),
+                        .build_lossy(),
                 )
             }
             Intercept::Https(url) => {
@@ -235,7 +236,7 @@ impl Proxy {
                     matcher::Matcher::builder()
                         .https(String::from(url))
                         .no(no_proxy.as_ref().map(|n| n.inner.as_ref()).unwrap_or(""))
-                        .build(),
+                        .build_lossy(),
                 )
             }
             Intercept::Custom(mut custom) => {
@@ -474,7 +475,7 @@ impl Custom {
             .and_then(|target| {
                 let m = matcher::Matcher::builder()
                     .all(String::from(target))
-                    .build();
+                    .build_lossy();
 
                 m.intercept(uri)
             })
