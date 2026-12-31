@@ -8,6 +8,7 @@
 
 #![warn(missing_docs)]
 
+pub mod sse;
 #[cfg(feature = "ws")]
 pub mod ws;
 

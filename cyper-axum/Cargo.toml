@@ -22,6 +22,7 @@ futures-util = { workspace = true }
 hyper = { workspace = true, features = ["server"] }
 hyper-util = { workspace = true, features = ["server-auto", "service"] }
 send_wrapper = { workspace = true, features = ["futures"] }
+pin-project-lite = "0.2"
 tower = { workspace = true, features = ["util"] }
 tower-service = { workspace = true }
 
