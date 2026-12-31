@@ -4,9 +4,21 @@ on:
   push:
     branches:
       - master
+    paths:
+      - '**/*.rs'
+      - '**/Cargo.toml'
+      - 'rust-toolchain.toml'
+      - '.github/workflows/ci_test.yml'
+      - '.github/actions/test/**'
   pull_request:
     branches:
       - master
+    paths:
+      - '**/*.rs'
+      - '**/Cargo.toml'
+      - 'rust-toolchain.toml'
+      - '.github/workflows/ci_test.yml'
+      - '.github/actions/test/**'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
@@ -17,11 +29,27 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  # Cheap smoke test for pushes to master. The full matrix runs nightly.
+  canary:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Setup Rust Toolchain
+        run: rustup toolchain install nightly
+      - uses: taiki-e/install-action@nextest
+      - name: Check workspace
+        run: cargo +nightly check --workspace --lib --all-features
+      - name: Run core tests
+        run: cargo +nightly nextest run --profile ci -p cyper-core -p cyper --features all,nightly
+
+  # Representative configurations only; see ci_nightly.yml for the full matrix.
   test:
+    if: github.event_name == 'pull_request'
     runs-on: ${{ matrix.setup.os }}
     strategy:
       matrix:
-        toolchain: ["nightly", "beta"]
+        toolchain: ["nightly"]
         setup:
           - os: "ubuntu-22.04"
           - os: "ubuntu-22.04"
@@ -30,59 +58,15 @@ jobs:
             no_default_features: true
           - os: "windows-latest"
             target: "x86_64-pc-windows-msvc"
-          - os: "windows-latest"
-            target: "x86_64-pc-windows-msvc"
-            features: "nyquest-all"
-          - os: "windows-latest"
-            target: "x86_64-pc-windows-gnu"
-          - os: "windows-latest"
-            target: "i686-pc-windows-msvc"
-          - os: "windows-latest"
-            target: "x86_64-pc-windows-msvc"
-            no_default_features: true
-          - os: "windows-latest"
-            target: "x86_64-pc-windows-gnu"
-            no_default_features: true
-          - os: "windows-latest"
-            target: "i686-pc-windows-msvc"
-            no_default_features: true
-          - os: "macos-15"
-          - os: "macos-15"
-            features: "nyquest-all"
-          - os: "macos-15"
-            no_default_features: true
+        include:
+          - toolchain: "beta"
+            setup:
+              os: "ubuntu-22.04"
     steps:
       - uses: actions/checkout@v6
-      - name: Setup Rust Toolchain
-        run: rustup toolchain install ${{ matrix.toolchain }}
-      - name: Setup target
-        if: ${{ matrix.setup.target }}
-        run: rustup +${{ matrix.toolchain }} target install ${{ matrix.setup.target }}
-      - uses: taiki-e/install-action@nextest
-      - name: Test on ${{ matrix.setup.os }} ${{ matrix.toolchain }} ${{ matrix.setup.target }}
-        shell: bash
-        run: |
-          set -ex
-
-          ARGS=("--features" "all")
-
-          # Add feature "nightly" if toolchain is nightly
-          if [[ "${{ matrix.toolchain }}" == "nightly" ]]; then
-              ARGS+=("--features" "nightly")
-          fi
-          # Add features if features is not empty
-          if [[ -n "${{ matrix.setup.features }}" ]]; then
-              ARGS+=("--features" "${{ matrix.setup.features }}")
-          fi
-          # Add no-default-features if no_default_features is true
-          if [[ -n "${{ matrix.setup.no_default_features }}" ]]; then
-              ARGS+=("--no-default-features")
-          fi
-          # Specify target if target is not empty
-          if [[ -n "${{ matrix.setup.target }}" ]]; then
-              ARGS+=("--target" "${{ matrix.setup.target }}")
-          fi
-
-          cargo +${{ matrix.toolchain }} nextest run --profile ci "${ARGS[@]}"
-
-          cargo +${{ matrix.toolchain }} test --workspace --doc "${ARGS[@]}"
+      - uses: ./.github/actions/test
+        with:
+          toolchain: ${{ matrix.toolchain }}
+          target: ${{ matrix.setup.target }}
+          features: ${{ matrix.setup.features }}
+          no-default-features: ${{ matrix.setup.no_default_features }}

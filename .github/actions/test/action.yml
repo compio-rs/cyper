@@ -1,0 +1,55 @@
+name: Test Cyper
+description: Run workspace tests and doctests with a given feature set.
+inputs:
+  toolchain:
+    description: Rust channel to test with
+    required: true
+  target:
+    description: Rust target triple, if different from the host default
+  features:
+    description: Additional Cargo features
+  no-default-features:
+    description: Disable Cargo default features
+    default: 'false'
+
+runs:
+  using: composite
+  steps:
+    - uses: taiki-e/install-action@nextest
+    - name: Test with Rust ${{ inputs.toolchain }} ${{ inputs.target }}
+      shell: bash
+      env:
+        TOOLCHAIN: ${{ inputs.toolchain }}
+        TARGET: ${{ inputs.target }}
+        FEATURES: ${{ inputs.features }}
+        NO_DEFAULT_FEATURES: ${{ inputs.no-default-features }}
+      run: |
+        set -ex
+
+        rustup toolchain install "$TOOLCHAIN"
+        if [[ -n "$TARGET" ]]; then
+            rustup +"$TOOLCHAIN" target install "$TARGET"
+        fi
+
+        ARGS=("--features" "all")
+
+        # Enable the nightly-only features on the nightly toolchain.
+        if [[ "$TOOLCHAIN" == "nightly" ]]; then
+            ARGS+=("--features" "nightly")
+        fi
+        # Add features if features is not empty
+        if [[ -n "$FEATURES" ]]; then
+            ARGS+=("--features" "$FEATURES")
+        fi
+        # Add no-default-features if no_default_features is true
+        if [[ "$NO_DEFAULT_FEATURES" == "true" ]]; then
+            ARGS+=("--no-default-features")
+        fi
+        # Specify target if target is not empty
+        if [[ -n "$TARGET" ]]; then
+            ARGS+=("--target" "$TARGET")
+        fi
+
+        cargo +"$TOOLCHAIN" nextest run --profile ci "${ARGS[@]}"
+
+        cargo +"$TOOLCHAIN" test --workspace --doc "${ARGS[@]}"
