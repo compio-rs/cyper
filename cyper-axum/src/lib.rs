@@ -1,12 +1,15 @@
 //! Adaptor for axum based on cyper.
 //!
-//! This crate just provides [`serve`] method, which is an in-place replacement
-//! for `axum::serve`. See [`axum`] crate for its usage.
+//! [`serve`] is a replacement for `axum::serve`. With the `dispatcher` feature,
+//! `dispatch` serves connections on a Compio dispatcher pool.
 //!
 //! Most of the API and documentation below is adapted from `axum::serve`, MIT
 //! licensed, Copyright (c) 2019 axum Contributors.
 
 #![warn(missing_docs)]
+
+#[cfg(feature = "dispatcher")]
+mod dispatch;
 
 #[cfg(feature = "ws")]
 pub mod ws;
@@ -31,6 +34,8 @@ use compio::{
 };
 use compio_log::*;
 use cyper_core::{CompioExecutor, CompioTimer, HyperStream};
+#[cfg(feature = "dispatcher")]
+pub use dispatch::{Dispatch, DispatchListener, dispatch};
 use futures_util::{AsyncRead, AsyncWrite, FutureExt, pin_mut};
 use hyper::body::Incoming;
 use hyper_util::{server::conn::auto::Builder, service::TowerToHyperService};
@@ -504,60 +509,80 @@ async fn handle_connection<L, M, S>(
     S: Service<Request, Response = Response, Error = Infallible> + Clone + 'static,
 {
     let io = L::into_hyper_stream(io);
+    let service = make_connection_service(
+        make_service,
+        IncomingStream::<L> {
+            io: &io,
+            remote_addr,
+        },
+    )
+    .await;
+    let close_rx = close_rx.clone();
 
-    trace!("connection {remote_addr:?} accepted");
+    compio::runtime::spawn(async move {
+        serve_connection(io, service, shutdown).await;
+        drop(close_rx);
+    })
+    .detach();
+}
+
+async fn make_connection_service<L, M, S>(
+    make_service: &mut M,
+    incoming: IncomingStream<'_, L>,
+) -> S
+where
+    L: Listener,
+    L::Addr: Debug,
+    M: for<'a> Service<IncomingStream<'a, L>, Error = Infallible, Response = S>,
+{
+    trace!("connection {:?} accepted", incoming.remote_addr());
 
     poll_fn(|cx| make_service.poll_ready(cx))
         .await
         .unwrap_or_else(|err| match err {});
 
-    let tower_service = make_service
-        .call(IncomingStream {
-            io: &io,
-            remote_addr,
-        })
+    make_service
+        .call(incoming)
         .await
         .unwrap_or_else(|err| match err {})
-        .map_request(|req: Request<Incoming>| req.map(Body::new));
+}
 
+async fn serve_connection<I, S>(io: HyperStream<I>, service: S, shutdown: impl Future<Output = ()>)
+where
+    I: AsyncRead + AsyncWrite + Unpin + 'static,
+    S: Service<Request, Response = Response, Error = Infallible> + Clone + 'static,
+{
+    let tower_service = service.map_request(|req: Request<Incoming>| req.map(Body::new));
     let hyper_service = TowerToHyperService::new(tower_service);
-    let close_rx = close_rx.clone();
+    let mut builder = Builder::new(CompioExecutor);
 
-    compio::runtime::spawn(async move {
-        let mut builder = Builder::new(CompioExecutor);
+    // Enable Hyper's default HTTP/1 request header timeout.
+    builder.http1().timer(CompioTimer);
 
-        // Enable Hyper's default HTTP/1 request header timeout.
-        builder.http1().timer(CompioTimer);
+    // CONNECT protocol is needed for HTTP/2 WebSockets.
+    #[cfg(feature = "http2")]
+    builder.http2().enable_connect_protocol();
 
-        // CONNECT protocol needed for HTTP/2 websockets
-        #[cfg(feature = "http2")]
-        builder.http2().enable_connect_protocol();
+    let conn = builder.serve_connection_with_upgrades(io, ServiceSendWrapper::new(hyper_service));
+    pin_mut!(conn);
 
-        let conn =
-            builder.serve_connection_with_upgrades(io, ServiceSendWrapper::new(hyper_service));
-        pin_mut!(conn);
+    let signal_closed = shutdown.fuse();
+    pin_mut!(signal_closed);
 
-        let signal_closed = shutdown.fuse();
-        pin_mut!(signal_closed);
-
-        loop {
-            futures_util::select! {
-                result = conn.as_mut().fuse() => {
-                    if let Err(_err) = result {
-                        trace!("failed to serve connection: {_err:#}");
-                    }
-                    break;
+    loop {
+        futures_util::select! {
+            result = conn.as_mut().fuse() => {
+                if let Err(_err) = result {
+                    trace!("failed to serve connection: {_err:#}");
                 }
-                _ = &mut signal_closed => {
-                    trace!("signal received in task, starting graceful shutdown");
-                    conn.as_mut().graceful_shutdown();
-                }
+                break;
+            }
+            _ = &mut signal_closed => {
+                trace!("signal received in task, starting graceful shutdown");
+                conn.as_mut().graceful_shutdown();
             }
         }
-
-        drop(close_rx);
-    })
-    .detach();
+    }
 }
 
 #[doc(hidden)]

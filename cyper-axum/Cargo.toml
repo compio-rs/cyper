@@ -33,10 +33,11 @@ base64 = { workspace = true, optional = true }
 
 [features]
 default = []
+dispatcher = ["compio/dispatcher", "compio/sync"]
 enable_log = ["compio-log/enable_log"]
 http2 = ["axum/http2"]
 ws = ["dep:async-tungstenite", "dep:sha1", "dep:base64"]
-all = ["http2", "ws"]
+all = ["dispatcher", "http2", "ws"]
 
 nightly = ["cyper-core/nightly"]
 
@@ -48,8 +49,13 @@ compio = { workspace = true, default-features = true, features = [
 ] }
 futures-channel = { workspace = true }
 criterion = "0.8.2"
+tempfile = "3"
 tokio = { version = "1", features = ["net", "rt"] }
 tokio-tungstenite = "0.30.0"
+
+[[test]]
+name = "dispatch"
+required-features = ["dispatcher"]
 
 [[test]]
 name = "ws"
